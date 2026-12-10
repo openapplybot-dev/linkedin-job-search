@@ -179,6 +179,25 @@ def row_value(row: dict, *keys):
     return None
 
 
+def location_data(row):
+    raw = row_value(row, "location", "city")
+    if isinstance(raw, dict):
+        city = raw.get("city") or raw.get("locality")
+        region = raw.get("state") or raw.get("region")
+        country = raw.get("country")
+        postal = raw.get("postal_code") or raw.get("postalCode")
+        label = ", ".join(str(x) for x in (city, region, country) if x)
+        return label or json.dumps(raw, ensure_ascii=False), city, region, country if isinstance(country, str) and len(country) == 2 else None, postal
+    return (str(raw) if raw is not None else None), None, None, None, None
+
+
+def safe_int(value):
+    try:
+        return int(value) if value is not None and str(value).strip() else None
+    except (TypeError, ValueError):
+        return None
+
+
 def map_work_mode(row):
     remote = row_value(row, "is_remote")
     label = str(row_value(row, "work_from_home_type", "work_mode") or "").casefold()
@@ -217,7 +236,7 @@ def save_record(con, site: str, row: dict, run_id: int, observed_at: str):
     row = {str(k): clean(v) for k, v in row.items()}
     title = str(row_value(row, "title") or "Untitled").strip()
     company_name = row_value(row, "company", "company_name")
-    location_label = row_value(row, "location", "city")
+    location_label, location_city, location_region, location_country_code, location_postal = location_data(row)
     source_url = row_value(row, "job_url", "job_url_direct")
     apply_url = row_value(row, "job_url_direct") or source_url
     external_id = row_value(row, "id", "job_id")
@@ -247,20 +266,34 @@ def save_record(con, site: str, row: dict, run_id: int, observed_at: str):
         public_company_id = stable_id("co", company_identity)
         con.execute(
             """INSERT INTO companies(public_id,name,primary_domain,website_url,logo_url,description,industry,
-               first_seen_at,updated_at,extra_json) VALUES(?,?,?,?,?,?,?,?,?,?)
+               employee_count,employee_count_range,company_type,founded_year,
+               first_seen_at,updated_at,extra_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(public_id) DO UPDATE SET
                name=excluded.name, primary_domain=COALESCE(excluded.primary_domain,companies.primary_domain),
                website_url=COALESCE(excluded.website_url,companies.website_url),
                logo_url=COALESCE(excluded.logo_url,companies.logo_url),
                description=COALESCE(excluded.description,companies.description),
-               industry=COALESCE(excluded.industry,companies.industry),updated_at=excluded.updated_at,
-               extra_json=COALESCE(excluded.extra_json,companies.extra_json)""",
+               industry=COALESCE(excluded.industry,companies.industry),
+               employee_count=COALESCE(excluded.employee_count,companies.employee_count),
+               employee_count_range=COALESCE(excluded.employee_count_range,companies.employee_count_range),
+               company_type=COALESCE(excluded.company_type,companies.company_type),
+               founded_year=COALESCE(excluded.founded_year,companies.founded_year),
+               updated_at=excluded.updated_at,extra_json=COALESCE(excluded.extra_json,companies.extra_json)""",
             (public_company_id, str(company_name), domain, company_url,
              row_value(row, "company_logo", "logo_url"), row_value(row, "company_description"),
-             row_value(row, "company_industry"), observed_at, observed_at,
+             row_value(row, "company_industry"), safe_int(row_value(row, "company_num_employees")),
+             row_value(row, "company_num_employees"), row_value(row, "company_type"),
+             safe_int(row_value(row, "company_founded_year", "founded_year")), observed_at, observed_at,
              json.dumps({k: row.get(k) for k in ("company_num_employees", "company_revenue", "company_rating", "company_reviews_count") if row.get(k) is not None}, default=json_default) or None),
         )
         company_id = con.execute("SELECT id FROM companies WHERE public_id=?", (public_company_id,)).fetchone()["id"]
+        for metric in ("company_rating", "company_reviews_count", "company_revenue"):
+            metric_value = row_value(row, metric)
+            if metric_value is not None:
+                con.execute(
+                    "INSERT OR IGNORE INTO company_metrics(company_id,metric,observed_at,source_key,value_json) VALUES(?,?,?,?,?)",
+                    (company_id, metric, observed_at, source_key, json.dumps(metric_value, default=json_default)),
+                )
         company_external_id = row_value(row, "company_id", "linkedin_company_id")
         if company_external_id:
             con.execute(
@@ -272,17 +305,27 @@ def save_record(con, site: str, row: dict, run_id: int, observed_at: str):
     canonical = canonical_url(source_url)
     public_job_id = stable_id("job", canonical or (site + ":" + source_job_key))
     con.execute(
-        """INSERT INTO jobs(public_id,company_id,title,normalized_title,seniority,work_mode,posted_at,
-           first_seen_at,last_seen_at,last_verified_at,lifecycle,extra_json)
-           VALUES(?,?,?,?,?,?,?,?,?,?, 'active',?)
+        """INSERT INTO jobs(public_id,company_id,title,normalized_title,department,team,job_family,seniority,
+           work_mode,shift,contract_duration,openings,posted_at,first_seen_at,last_seen_at,last_verified_at,lifecycle,extra_json)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'active',?)
            ON CONFLICT(public_id) DO UPDATE SET
            company_id=COALESCE(excluded.company_id,jobs.company_id),title=excluded.title,
-           normalized_title=excluded.normalized_title,seniority=COALESCE(excluded.seniority,jobs.seniority),
-           work_mode=COALESCE(excluded.work_mode,jobs.work_mode),posted_at=COALESCE(excluded.posted_at,jobs.posted_at),
+           normalized_title=excluded.normalized_title,
+           department=COALESCE(excluded.department,jobs.department),team=COALESCE(excluded.team,jobs.team),
+           job_family=COALESCE(excluded.job_family,jobs.job_family),
+           seniority=COALESCE(excluded.seniority,jobs.seniority),
+           work_mode=COALESCE(excluded.work_mode,jobs.work_mode),
+           shift=COALESCE(excluded.shift,jobs.shift),
+           contract_duration=COALESCE(excluded.contract_duration,jobs.contract_duration),
+           openings=COALESCE(excluded.openings,jobs.openings),
+           posted_at=COALESCE(excluded.posted_at,jobs.posted_at),
            last_seen_at=excluded.last_seen_at,last_verified_at=excluded.last_verified_at,lifecycle='active',
            extra_json=COALESCE(excluded.extra_json,jobs.extra_json)""",
-        (public_job_id, company_id, title, normalized_text(title), row_value(row, "job_level", "seniority"),
-         map_work_mode(row), posted, observed_at, observed_at, observed_at,
+        (public_job_id, company_id, title, normalized_text(title),
+         row_value(row, "job_function", "department"), row_value(row, "team"),
+         row_value(row, "job_family"), row_value(row, "job_level", "seniority"),
+         map_work_mode(row), row_value(row, "shift"), row_value(row, "contract_duration"),
+         safe_int(row_value(row, "vacancy_count", "openings")), posted, observed_at, observed_at, observed_at,
          json.dumps({"provider_fields": sorted(row.keys())}, default=json_default)),
     )
     job_id = con.execute("SELECT id FROM jobs WHERE public_id=?", (public_job_id,)).fetchone()["id"]
@@ -356,11 +399,32 @@ def save_record(con, site: str, row: dict, run_id: int, observed_at: str):
 
     if location_label:
         loc_key = stable_id("loc", normalized_text(location_label))
-        con.execute("INSERT OR IGNORE INTO locations(location_key,raw_label) VALUES(?,?)", (loc_key, str(location_label)))
+        con.execute(
+            """INSERT OR IGNORE INTO locations(location_key,raw_label,city,region,country_code,postal_code)
+               VALUES(?,?,?,?,?,?)""",
+            (loc_key, str(location_label), location_city, location_region, location_country_code, location_postal),
+        )
         location_id = con.execute("SELECT id FROM locations WHERE location_key=?", (loc_key,)).fetchone()["id"]
         con.execute(
             """INSERT OR IGNORE INTO job_locations(job_id,location_id,role,observation_id)
-               VALUES(?,?,'worksite',?)""", (job_id, location_id, observation_id)
+               VALUES(?,?,?,?)""",
+            (job_id, location_id, "remote_eligible" if map_work_mode(row) in ("remote", "remote_optional") else "worksite", observation_id),
+        )
+
+    skills_value = row_value(row, "skills")
+    if isinstance(skills_value, str):
+        skills = [x.strip() for x in re.split(r"[,;|]", skills_value) if x.strip()]
+    elif isinstance(skills_value, list):
+        skills = [str(x).strip() for x in skills_value if str(x).strip()]
+    else:
+        skills = []
+    for skill in dict.fromkeys(skills):
+        term_key = normalized_text(skill)
+        con.execute("INSERT OR IGNORE INTO terms(kind,namespace,term_key,label) VALUES('skill','jobspy',?,?)", (term_key, skill))
+        term_id = con.execute("SELECT id FROM terms WHERE kind='skill' AND namespace='jobspy' AND term_key=?", (term_key,)).fetchone()["id"]
+        con.execute(
+            "INSERT OR IGNORE INTO job_terms(job_id,term_id,role,observation_id,confidence) VALUES(?,?,'required',?,1.0)",
+            (job_id, term_id, observation_id),
         )
 
     employment = row_value(row, "job_type", "employment_type")
