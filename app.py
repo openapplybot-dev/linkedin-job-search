@@ -329,18 +329,29 @@ def save_record(con, site: str, row: dict, run_id: int, observed_at: str):
 
     description = row_value(row, "description")
     con.execute(
-        """INSERT INTO job_texts(job_id,language_code,description,description_html,experience_text,
-           benefits_text,application_instructions,observation_id)
-           VALUES(?, 'und', ?,?,?, ?,?,?,?)
+        """INSERT INTO job_texts(job_id,language_code,description,description_html,responsibilities,
+           qualifications,preferred_qualifications,education,experience_text,benefits_text,
+           application_instructions,working_conditions,summary,observation_id)
+           VALUES(?, 'und', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(job_id,language_code) DO UPDATE SET
            description=COALESCE(excluded.description,job_texts.description),
            description_html=COALESCE(excluded.description_html,job_texts.description_html),
+           responsibilities=COALESCE(excluded.responsibilities,job_texts.responsibilities),
+           qualifications=COALESCE(excluded.qualifications,job_texts.qualifications),
+           preferred_qualifications=COALESCE(excluded.preferred_qualifications,job_texts.preferred_qualifications),
+           education=COALESCE(excluded.education,job_texts.education),
            experience_text=COALESCE(excluded.experience_text,job_texts.experience_text),
            benefits_text=COALESCE(excluded.benefits_text,job_texts.benefits_text),
            application_instructions=COALESCE(excluded.application_instructions,job_texts.application_instructions),
+           working_conditions=COALESCE(excluded.working_conditions,job_texts.working_conditions),
+           summary=COALESCE(excluded.summary,job_texts.summary),
            observation_id=excluded.observation_id""",
-        (job_id, description, row_value(row, "description_html"), row_value(row, "experience_range"),
-         row_value(row, "benefits"), row_value(row, "application_instructions"), observation_id),
+        (job_id, description, row_value(row, "description_html"),
+         row_value(row, "responsibilities"), row_value(row, "qualifications"),
+         row_value(row, "preferred_qualifications"), row_value(row, "education"),
+         row_value(row, "experience_range", "experience_text"), row_value(row, "benefits", "benefits_text"),
+         row_value(row, "application_instructions"), row_value(row, "working_conditions"),
+         row_value(row, "summary"), observation_id),
     )
 
     if location_label:
