@@ -18,7 +18,7 @@ def main():
     try:
         cur = con.execute(
             """INSERT INTO sources(source_key,provider,source_type,careers_url,parser_version)
-               VALUES('test:jobs','test','job_board','https://example.test/jobs','smoke-test')"""
+               VALUES('jobspy:test','test','job_board','https://example.test/jobs','smoke-test')"""
         )
         source_id = cur.lastrowid
         run_id = app.create_run(con, source_id, observed, 0, 10)
