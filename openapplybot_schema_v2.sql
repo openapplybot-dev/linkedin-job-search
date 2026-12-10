@@ -25,7 +25,7 @@ CREATE TABLE company_metrics(company_id INTEGER NOT NULL REFERENCES companies(id
 CREATE TABLE sources(id INTEGER PRIMARY KEY, source_key TEXT NOT NULL UNIQUE, provider TEXT NOT NULL,
  source_type TEXT NOT NULL CHECK(source_type IN('employer','ats','job_board','aggregator','agency','other')),
  company_id INTEGER REFERENCES companies(id), tenant_key TEXT, careers_url TEXT NOT NULL,
- enabled INTEGER NOT NULL DEFAULT 1, policy_status TEXT NOT NULL DEFAULT 'unreviewed',
+ enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN(0,1)), policy_status TEXT NOT NULL DEFAULT 'unreviewed',
  parser_version TEXT, settings_json TEXT CHECK(settings_json IS NULL OR json_valid(settings_json)));
 CREATE TABLE scrape_runs(id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES sources(id),
  started_at TEXT NOT NULL, finished_at TEXT, status TEXT NOT NULL CHECK(status IN('running','success','partial','failed','restricted')),
