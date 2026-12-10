@@ -423,7 +423,7 @@ def save_record(con, site: str, row: dict, run_id: int, observed_at: str):
         con.execute("INSERT OR IGNORE INTO terms(kind,namespace,term_key,label) VALUES('skill','jobspy',?,?)", (term_key, skill))
         term_id = con.execute("SELECT id FROM terms WHERE kind='skill' AND namespace='jobspy' AND term_key=?", (term_key,)).fetchone()["id"]
         con.execute(
-            "INSERT OR IGNORE INTO job_terms(job_id,term_id,role,observation_id,confidence) VALUES(?,?,'required',?,1.0)",
+            "INSERT OR IGNORE INTO job_terms(job_id,term_id,role,observation_id,confidence) VALUES(?,?,'mentioned',?,1.0)",
             (job_id, term_id, observation_id),
         )
 
